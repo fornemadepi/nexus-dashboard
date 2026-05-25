@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NEXUS // 深空多维数据分析矩阵终端</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Rajdhani:wght@300;400;500;600;700&display=swap');
+
+  *{margin:0;padding:0;box-sizing:border-box;}
+  :root{
+    --cyan:   #00f0ff; --magenta:#ff00e5; --green: #00ff88;
+    --gold:   #ffb800; --blue:   #4466ff; --red:   #ff3355;
+    --orange: #ff6600; --violet: #a855f7;
+    --bg0:    #020510; --bg1:    rgba(8,12,30,0.78);
+    --border: rgba(0,240,255,0.15); --text: #dce4ff; --dim: #5a6a8a;
+  }
+  body{
+    background:var(--bg0); color:var(--text); font-family:'Rajdhani',sans-serif;
+    overflow-x:hidden; min-height:100vh; -webkit-font-smoothing:antialiased;
+  }
+  #bg-canvas{position:fixed;top:0;left:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0.5;}
+
+  /* ── SCAN LINE OVERLAY ── */
+  #scan-overlay{
+    position:fixed;top:0;left:0;width:100%;height:100%;z-index:99;pointer-events:none;
+    background:repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,240,255,0.015) 2px, rgba(0,240,255,0.015) 4px);
+  }
+  #scan-line{
+    position:fixed;top:0;left:0;width:100%;height:3px;z-index:100;pointer-events:none;
+    background:linear-gradient(90deg, transparent, var(--cyan), transparent);
+    box-shadow:0 0 20px var(--cyan),0 0 60px rgba(0,240,255,0.5);
+    animation:scanDown 4s linear infinite; opacity:0.5;
+  }
+  @keyframes scanDown{0%{top:-3px;}100%{top:100vh;}}
+
+  /* ── LAYOUT ── */
+  .app-shell{
+    position:relative;z-index:1;
+    display:grid; grid-template-columns:240px 1fr 310px; grid-template-rows:64px 1fr;
+    grid-template-areas:"top top top" "side main right"; height:100vh; gap:1px;
+    background:rgba(0,240,255,0.03);
+  }
+  .topbar{
+    grid-area:top; display:flex; align-items:center; justify-content:space-between;
+    padding:0 24px; background:rgba(4,8,22,0.88); backdrop-filter:blur(16px);
+    border-bottom:1px solid var(--border); box-shadow:0 2px 30px rgba(0,240,255,0.05);
+  }
+  .topbar .logo{font-family:'Orbitron';font-size:1.2rem;font-weight:900;letter-spacing:5px;
+    background:linear-gradient(135deg,var(--cyan),var(--magenta));-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+  .topbar .logo s{color:var(--cyan);-webkit-text-fill-color:var(--cyan);text-decoration:none;}
+  .topbar .status-row{display:flex;align-items:center;gap:20px;font-size:0.78rem;color:var(--dim);letter-spacing:1px;}
+  .status-dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 12px var(--green),0 0 30px rgba(0,255,136,0.5);animation:pulse 2s infinite;}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  /* ── SIDEBAR ── */
+  .sidebar{
+    grid-area:side; background:rgba(6,10,26,0.8); backdrop-filter:blur(16px);
+    border-right:1px solid var(--border); padding:16px 0; display:flex; flex-direction:column;
+  }
+  .sidebar .sec{font-size:0.6rem;letter-spacing:3px;color:var(--cyan);text-transform:uppercase;opacity:.7;padding:10px 18px 4px;}
+  .sidebar .item{
+    display:flex;align-items:center;gap:10px;padding:9px 18px;margin:1px 8px;border-radius:7px;
+    cursor:pointer;transition:all .22s;font-weight:500;font-size:.88rem;letter-spacing:1px;color:var(--dim);border:1px solid transparent;
+  }
+  .sidebar .item:hover{color:var(--cyan);background:rgba(0,240,255,0.04);border-color:rgba(0,240,255,0.12);}
+  .sidebar .item.active{color:var(--cyan);background:rgba(0,240,255,0.07);border-color:rgba(0,240,255,0.25);box-shadow:0 0 20px rgba(0,240,255,0.06),inset 0 0 16px rgba(0,240,255,0.02);}
+  .sidebar .user-card{
+    margin:auto 8px 0;padding:12px 14px;border:1px solid rgba(255,0,229,0.18);border-radius:10px;
+    background:rgba(255,0,229,0.03);display:flex;align-items:center;gap:10px;
+  }
+  .user-avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--cyan),var(--magenta));display:flex;align-items:center;justify-content:center;font-family:'Orbitron';font-weight:700;font-size:.7rem;}
+
+  /* ── MAIN ── */
+  .main{
+    grid-area:main; padding:16px 20px; overflow-y:auto; display:flex; flex-direction:column; gap:14px;
+  }
+  .main::-webkit-scrollbar{width:3px;}
+  .main::-webkit-scrollbar-thumb{background:rgba(0,240,255,0.12);border-radius:3px;}
+
+  /* PANEL */
+  .panel{
+    background:var(--bg1); backdrop-filter:blur(14px); border:1px solid var(--border);
+    border-radius:12px; padding:15px 18px; position:relative; overflow:hidden;
+  }
+  .panel::before{content:'';position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--cyan),transparent);opacity:.4;}
+  .panel .pt{font-family:'Orbitron';font-size:.6rem;letter-spacing:2.5px;color:var(--dim);text-transform:uppercase;margin-bottom:10px;}
+  .panel .pv{font-family:'Orbitron';font-size:1.65rem;font-weight:700;background:linear-gradient(180deg,#fff,var(--cyan));-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+  .panel .ps{font-size:.74rem;color:var(--dim);letter-spacing:.5px;margin-top:2px;}
+  .up{color:var(--green)} .dn{color:#ff4477} .warn{color:var(--gold)}
+
+  canvas.chart{width:100%;height:230px;display:block;}
+
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+  .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;}
+  .row1_2{display:grid;grid-template-columns:1.5fr 1fr;gap:14px;}
+  .row2_1{display:grid;grid-template-columns:1fr 1.5fr;gap:14px;}
+
+  /* KPI ROW */
+  .kpi-row{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;}
+
+  /* DATA TABLE */
+  .data-table{width:100%;border-collapse:collapse;font-size:.82rem;}
+  .data-table th{text-align:left;padding:6px 10px;font-family:'Orbitron';font-size:.55rem;letter-spacing:2px;color:var(--cyan);border-bottom:1px solid rgba(0,240,255,0.15);}
+  .data-table td{padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.03);color:var(--text);font-variant-numeric:tabular-nums;}
+  .data-table tr:hover td{background:rgba(0,240,255,0.03);}
+  .data-table .bar-cell{display:flex;align-items:center;gap:8px;}
+  .data-table .mini-bar{height:4px;border-radius:2px;background:var(--cyan);transition:width .6s;}
+
+  /* RIGHT */
+  .right-panel{
+    grid-area:right; background:rgba(6,10,26,0.8); backdrop-filter:blur(16px);
+    border-left:1px solid var(--border); padding:16px 14px; overflow-y:auto; display:flex;flex-direction:column;gap:14px;
+  }
+  .right-panel::-webkit-scrollbar{width:3px;}
+  .right-panel::-webkit-scrollbar-thumb{background:rgba(0,240,255,0.12);border-radius:3px;}
+  .alert{
+    display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:8px;
+    border:1px solid rgba(255,0,229,0.12);background:rgba(255,0,229,0.02);font-size:.82rem;transition:.3s;
+  }
+  .alert:hover{border-color:rgba(255,0,229,0.35);background:rgba(255,0,229,0.06);}
+  .alert-dot{width:6px;min-width:6px;height:6px;border-radius:50%;margin-top:6px;}
+  .alert-dot.hi{background:var(--red);box-shadow:0 0 10px var(--red);}
+  .alert-dot.md{background:var(--gold);box-shadow:0 0 10px var(--gold);}
+  .alert-dot.lo{background:var(--cyan);box-shadow:0 0 10px var(--cyan);}
+  .feed{font-size:.74rem;color:var(--dim);padding:4px 0;border-bottom:1px solid rgba(255,255,255,.02);letter-spacing:.5px;}
+  .feed .ts{color:var(--cyan);margin-right:8px;font-family:'Orbitron';font-size:.6rem;}
+
+  /* GAUGE CARD */
+  .gauge-ring{position:relative;display:flex;align-items:center;justify-content:center;}
+  .gauge-ring .val{position:absolute;font-family:'Orbitron';font-weight:700;font-size:1.5rem;}
+
+  @media(max-width:1300px){.app-shell{grid-template-columns:210px 1fr 270px;}}
+  @media(max-width:1050px){
+    .app-shell{grid-template-columns:1fr;grid-template-areas:"top" "main";}
+    .sidebar,.right-panel{display:none;}
+    .kpi-row{grid-template-columns:repeat(3,1fr);}
+    .row2,.row3,.row1_2,.row2_1{grid-template-columns:1fr;}
+  }
+</style>
+</head>
+<body>
+
+<canvas id="bg-canvas"></canvas>
+<div id="scan-overlay"></div>
+<div id="scan-line"></div>
+
+<div class="app-shell">
+
+  <!-- ═══════════ TOP BAR ═══════════ -->
+  <header class="topbar">
+    <div class="logo">◈ NEX<s>US</s> <span style="font-size:.55rem;color:var(--dim);letter-spacing:2px;margin-left:12px;">v4.7.2 · QUANTUM CORE</span></div>
+    <div class="status-row">
+      <span>集群 α·β·γ 在线</span><div class="status-dot"></div>
+      <span>节点 1,024</span><span>延迟 0.37ms</span>
+      <span>运行 2,147h</span>
+      <span style="font-family:Orbitron;color:var(--cyan);">◈◈◈◈◈◈◈◈</span>
+    </div>
+  </header>
+
+  <!-- ═══════════ SIDEBAR ═══════════ -->
+  <aside class="sidebar">
+    <div class="sec">▸ 核心监控</div>
+    <div class="item active">◉ 实时仪表盘</div>
+    <div class="item">◎ 多维数据流</div>
+    <div class="item">◈ 异常检测引擎</div>
+    <div class="item">⬡ 拓扑图谱</div>
+    <div class="sec" style="margin-top:12px;">▸ 深度分析</div>
+    <div class="item">▣ 量子日志检索</div>
+    <div class="item">◇ 模型推理面板</div>
+    <div class="item">⎔ Token 消耗中心</div>
+    <div class="item">◫ 资源调度器</div>
+    <div class="user-card">
+      <div class="user-avatar">Ω</div>
+      <div><div style="font-weight:600;font-size:.84rem;">NEXUS-7</div><div style="font-size:.66rem;color:var(--dim);">Clearance: OMEGA</div></div>
+    </div>
+  </aside>
+
+  <!-- ═══════════ MAIN ═══════════ -->
+  <main class="main">
+
+    <!-- ── KPI ROW 1 (6 cards) ── -->
+    <div class="kpi-row">
+      <div class="panel"><div class="pt">▸ 总吞吐 TPS</div><div class="pv" id="k0">847,291</div><div class="ps"><span class="up">▲ 12.4%</span> vs 上周期</div></div>
+      <div class="panel"><div class="pt">▸ 活跃节点</div><div class="pv" id="k1">1,024</div><div class="ps"><span class="up">▲ 3.1%</span> 在线率 99.97%</div></div>
+      <div class="panel"><div class="pt">▸ 数据流入</div><div class="pv" id="k2">4.72<span style="font-size:.8rem;"> TB/s</span></div><div class="ps"><span class="dn">▼ 2.8%</span> 较昨日峰值</div></div>
+      <div class="panel"><div class="pt">▸ 异常分数</div><div class="pv" id="k3" style="background:linear-gradient(180deg,var(--gold),var(--red));-webkit-background-clip:text;">0.023</div><div class="ps"><span class="warn">●</span> 阈值 0.05</div></div>
+      <div class="panel"><div class="pt">▸ GPU 利用率</div><div class="pv" id="k4">87.3<span style="font-size:.8rem;">%</span></div><div class="ps"><span class="up">▲ 5.7%</span> 8x A100 集群</div></div>
+      <div class="panel"><div class="pt">▸ Token 日消耗</div><div class="pv" id="k5" style="background:linear-gradient(180deg,var(--violet),var(--magenta));-webkit-background-clip:text;">14.7<span style="font-size:.8rem;"> B</span></div><div class="ps">剩余配额 <span style="color:var(--cyan);">98.3%</span></div></div>
+    </div>
+
+    <!-- ── CHARTS ROW 1 ── -->
+    <div class="row1_2">
+      <div class="panel"><div class="pt">▸ 多维时序数据流 — 6 通道实时监控</div><canvas id="ch-line" class="chart"></canvas></div>
+      <div class="panel"><div class="pt">▸ 雷达 — 系统健康多维评估</div><canvas id="ch-radar" class="chart"></canvas></div>
+    </div>
+
+    <!-- ── CHARTS ROW 2 ── -->
+    <div class="row3">
+      <div class="panel"><div class="pt">▸ 存储层 I/O 分布</div><canvas id="ch-donut" class="chart"></canvas></div>
+      <div class="panel"><div class="pt">▸ 模型推理延迟 (ms)</div><canvas id="ch-bar" class="chart"></canvas></div>
+      <div class="panel"><div class="pt">▸ Token 消耗趋势</div><canvas id="ch-area" class="chart"></canvas></div>
+    </div>
+
+    <!-- ── CHARTS ROW 3 ── -->
+    <div class="row2_1">
+      <div class="panel">
+        <div class="pt">▸ 实时数据流明细表 · Top 12</div>
+        <table class="data-table" style="width:100%;">
+          <thead><tr><th>流 ID</th><th>来源</th><th>TPS</th><th>延迟</th><th>负载</th><th>状态</th></tr></thead>
+          <tbody id="dt-body"></tbody>
+        </table>
+      </div>
+      <div class="panel"><div class="pt">▸ 延迟热力图 · 全域 12 区域 × 时间</div><canvas id="ch-heat" class="chart"></canvas></div>
+    </div>
+
+    <!-- ── BOTTOM ROW ── -->
+    <div class="row3">
+      <div class="panel"><div class="pt">▸ 推理请求 QPS</div><canvas id="ch-qps" class="chart"></canvas></div>
+      <div class="panel"><div class="pt">▸ 缓存命中率</div><canvas id="ch-cache" class="chart"></canvas></div>
+      <div class="panel" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="pt">▸ 系统自检摘要</div>
+        <div style="font-size:.78rem;color:var(--dim);line-height:1.7;">
+          <div>◈ 分片同步 <span style="color:var(--green);">✓ 100%</span></div>
+          <div>◈ 索引一致性 <span style="color:var(--green);">✓ 通过</span></div>
+          <div>◈ 量子压缩率 <span style="color:var(--cyan);">94.7%</span></div>
+          <div>◈ 异常模型版本 <span style="color:var(--magenta);">v4.2.1</span></div>
+          <div>◈ 安全审计 <span style="color:var(--green);">✓ 无风险</span></div>
+          <div>◈ 节点自愈次数 <span style="color:var(--gold);">3 次/24h</span></div>
+          <div>◈ 全网延迟 P99 <span style="color:var(--cyan);">1.2ms</span></div>
+          <div>◈ 数据倾斜指数 <span style="color:var(--gold);">0.14</span></div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ═══════════ RIGHT PANEL ═══════════ -->
+  <aside class="right-panel">
+    <div class="pt" style="padding:0;">▸ 告警 · 5 条活跃</div>
+    <div class="alert"><div class="alert-dot hi"></div><div><div style="font-weight:600;color:#ff6688;">集群 #A7 延迟飙升</div><div style="font-size:.68rem;color:var(--dim);">拒绝率 3.4% · 阈值跨越 · 2m 前</div></div></div>
+    <div class="alert"><div class="alert-dot hi"></div><div><div style="font-weight:600;color:#ff6688;">Token 消耗速率异常</div><div style="font-size:.68rem;color:var(--dim);">峰值 2.1M/s · 超出基线 340% · 5m 前</div></div></div>
+    <div class="alert"><div class="alert-dot md"></div><div><div style="font-weight:600;color:var(--gold);">数据倾斜 · 分片 0xC4</div><div style="font-size:.68rem;color:var(--dim);">负载 78% vs 平均 52% · 8m 前</div></div></div>
+    <div class="alert"><div class="alert-dot md"></div><div><div style="font-weight:600;color:var(--gold);">GPU 显存逼近上限</div><div style="font-size:.68rem;color:var(--dim);">使用 91% · 建议扩容 · 12m 前</div></div></div>
+    <div class="alert"><div class="alert-dot lo"></div><div><div style="font-weight:600;color:var(--cyan);">新节点同步完成</div><div style="font-size:.68rem;color:var(--dim);">Node-1024 已加入 · 14m 前</div></div></div>
+
+    <div class="pt" style="padding:0;margin-top:6px;">▸ Token 配额追踪</div>
+    <div style="background:rgba(0,240,255,0.04);border:1px solid var(--border);border-radius:8px;padding:12px;">
+      <div style="display:flex;justify-content:space-between;font-size:.78rem;">
+        <span>今日已用</span><span style="color:var(--violet);font-family:Orbitron;font-weight:600;" id="tok-used">14.7B</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:.78rem;margin-top:4px;">
+        <span>今日配额</span><span style="color:var(--cyan);font-family:Orbitron;font-weight:600;">15.0B</span>
+      </div>
+      <div style="margin-top:8px;height:6px;background:rgba(255,255,255,.05);border-radius:3px;overflow:hidden;">
+        <div id="tok-bar" style="height:100%;width:78%;background:linear-gradient(90deg,var(--violet),var(--magenta));border-radius:3px;transition:width 1.2s;box-shadow:0 0 12px rgba(168,85,247,.5);"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:.78rem;margin-top:8px;">
+        <span>本月累计</span><span style="color:var(--gold);font-family:Orbitron;font-weight:600;" id="tok-month">312.4B</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:.78rem;margin-top:3px;">
+        <span>月度配额</span><span style="color:var(--cyan);font-family:Orbitron;font-weight:600;">450.0B</span>
+      </div>
+      <div style="margin-top:6px;height:4px;background:rgba(255,255,255,.05);border-radius:2px;overflow:hidden;">
+        <div id="tok-bar-m" style="height:100%;width:69%;background:linear-gradient(90deg,var(--gold),var(--orange));border-radius:2px;transition:width 1.2s;box-shadow:0 0 8px rgba(255,184,0,.4);"></div>
+      </div>
+    </div>
+
+    <div class="pt" style="padding:0;margin-top:6px;">▸ 实时事件流</div>
+    <div id="feed-ctr">
+      <div class="feed"><span class="ts">T+00:04</span> 索引重组完成 · 分片 07-12</div>
+      <div class="feed"><span class="ts">T+00:11</span> 量子压缩率提升至 94.2%</div>
+      <div class="feed"><span class="ts">T+00:19</span> 异常检测模型 v4.2.1 热加载</div>
+      <div class="feed"><span class="ts">T+00:27</span> 跨域同步协议握手完成</div>
+    </div>
+
+    <div style="margin-top:auto;text-align:center;padding:10px 0;">
+      <div style="font-family:Orbitron;font-size:.55rem;letter-spacing:2px;color:var(--dim);">
+        SYS.HEARTBEAT<br>
+        <span style="font-size:1.4rem;color:var(--cyan);" id="hb">4,294,967,296</span>
+      </div>
+    </div>
+  </aside>
+
+</div>
+
+<script>
+// ═══════════════════════════════════════════════
+// PARTICLE BACKGROUND
+// ═══════════════════════════════════════════════
+(function(){
+  const c=document.getElementById('bg-canvas'),x=c.getContext('2d');
+  let W,H,ps=[];
+  function rs(){W=c.width=innerWidth;H=c.height=innerHeight;}
+  rs();window.addEventListener('resize',rs);
+  class P{
+    constructor(){this.reset();this.y=Math.random()*H;}
+    reset(){this.x=Math.random()*W;this.y=Math.random()*H;this.vx=(Math.random()-.5)*.55;this.vy=(Math.random()-.5)*.55;this.s=Math.random()*1.3+.2;this.o=Math.random()*.45+.12;this.h=Math.random()>.55?190:280;}
+    up(){this.x+=this.vx;this.y+=this.vy;if(this.x<-10||this.x>W+10||this.y<-10||this.y>H+10){this.reset();this.y=this.y<0?H:this.y>H?0:this.y;}}
+    dr(x){x.beginPath();x.arc(this.x,this.y,this.s,0,Math.PI*2);x.fillStyle=`hsla(${this.h},90%,65%,${this.o})`;x.fill();}
+  }
+  for(let i=0;i<130;i++)ps.push(new P());
+  function cn(x){
+    for(let i=0;i<ps.length;i++)for(let j=i+1;j<ps.length;j++){
+      let dx=ps[i].x-ps[j].x,dy=ps[i].y-ps[j].y,d=Math.sqrt(dx*dx+dy*dy);
+      if(d<150){x.beginPath();x.moveTo(ps[i].x,ps[i].y);x.lineTo(ps[j].x,ps[j].y);x.strokeStyle=`rgba(0,240,255,${(1-d/150)*.1})`;x.lineWidth=.4;x.stroke();}
+    }
+  }
+  (function an(){x.clearRect(0,0,W,H);ps.forEach(p=>{p.up();p.dr(x);});cn(x);requestAnimationFrame(an);})();
+})();
+
+// ═══════════════════════════════════════════════
+// CANVAS HELPER
+// ═══════════════════════════════════════════════
+function G(id){
+  const c=document.getElementById(id),dpr=devicePixelRatio||1,r=c.getBoundingClientRect();
+  c.width=r.width*dpr;c.height=r.height*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);
+  return{x,w:r.width,h:r.height,c};
+}
+function grid(x,w,h,sx,sy,cl){
+  x.strokeStyle=cl||'rgba(0,240,255,.05)';x.lineWidth=.4;
+  for(let i=0;i<=w;i+=sx||40){x.beginPath();x.moveTo(i,0);x.lineTo(i,h);x.stroke();}
+  for(let i=0;i<=h;i+=sy||30){x.beginPath();x.moveTo(0,i);x.lineTo(w,i);x.stroke();}
+}
+
+// ═══════════════════════════════════════════════
+// CHART 1: 6-series Line
+// ═══════════════════════════════════════════════
+(function(){
+  let {x,w,h,c}=G('ch-line');
+  const p={t:18,r:40,b:26,l:46},pw=w-p.l-p.r,ph=h-p.t-p.b,pts=80;
+  let data=Array.from({length:6},()=>Array.from({length:pts},()=>Math.random()*60+20));
+  const cols=[
+    'rgba(0,240,255,.9)','rgba(255,0,229,.7)','rgba(0,255,136,.55)',
+    'rgba(255,184,0,.6)','rgba(68,102,255,.65)','rgba(168,85,247,.6)'
+  ],nms=['α主','β从','γ热','δ备','ε训','ζ推'];
+
+  function dr(){
+    x.clearRect(0,0,w,h);grid(x,w,h,60,35);
+    x.fillStyle='#4a5a7a';x.font='8px Rajdhani';x.textAlign='right';
+    for(let i=0;i<=4;i++){
+      let y=p.t+ph/4*i,v=Math.round(100-i*25);
+      x.fillText(v,p.l-8,y+3);
+      x.beginPath();x.moveTo(p.l,y);x.lineTo(w-p.r,y);
+      x.strokeStyle=i===0?'rgba(0,240,255,.08)':'rgba(0,240,255,.025)';x.stroke();
+    }
+    x.beginPath();x.moveTo(p.l,p.t+ph);x.lineTo(w-p.r,p.t+ph);x.strokeStyle='rgba(0,240,255,.12)';x.lineWidth=1;x.stroke();
+
+    data.forEach((s,si)=>{
+      x.beginPath();
+      let xs=pw/(pts-1);
+      s.forEach((v,i)=>{let px=p.l+i*xs,py=p.t+ph-v/100*ph;i===0?x.moveTo(px,py):x.lineTo(px,py);});
+      x.save();x.shadowColor=cols[si];x.shadowBlur=10;x.strokeStyle=cols[si];x.lineWidth=1.6;x.stroke();x.restore();
+      x.lineTo(p.l+(pts-1)*xs,p.t+ph);x.lineTo(p.l,p.t+ph);x.closePath();
+      x.fillStyle=cols[si].replace(/[\d.]+\)$/,'0.1)');x.fill();
+      let lx=12,ly=14+si*15;
+      x.beginPath();x.arc(lx,ly,3,0,Math.PI*2);x.fillStyle=cols[si];x.fill();
+      x.fillStyle=cols[si].replace(/[\d.]+\)$/,'1)');x.font='9px Rajdhani';x.textAlign='left';x.fillText(nms[si],lx+8,ly+3);
+    });
+  }
+
+  function tk(){
+    data.forEach(s=>{s.shift();let l=s[s.length-1];s.push(Math.max(5,Math.min(96,l+(Math.random()-.44)*15)));});
+    dr();setTimeout(()=>requestAnimationFrame(tk),260);
+  }
+  dr();tk();
+  window.addEventListener('resize',()=>{let u=G('ch-line');Object.assign({x,w,h,c},{x:u.x,w:u.w,h:u.h,c:u.c});dr();});
+})();
+
+// ═══════════════════════════════════════════════
+// CHART 2: Radar
+// ═══════════════════════════════════════════════
+(function(){
+  let {x,w,h}=G('ch-radar');
+  const cx=w/2,cy=h/2,R=Math.min(w,h)/2-28,axes=6;
+  const labels=['延迟','吞吐','可用性','安全','效率','弹性'];
+  let vals=[88,72,95,91,78,84];
+
+  function dr(){
+    x.clearRect(0,0,w,h);grid(x,w,h,50,35);
+    for(let ring=1;ring<=4;ring++){
+      let rr=R*ring/4;
+      x.beginPath();
+      for(let i=0;i<=axes;i++){let a=-Math.PI/2+i*Math.PI*2/axes;let px=cx+rr*Math.cos(a),py=cy+rr*Math.sin(a);i===0?x.moveTo(px,py):x.lineTo(px,py);}
+      x.closePath();x.strokeStyle='rgba(0,240,255,'+(.04+ring*.02)+')';x.lineWidth=.6;x.stroke();
+    }
+    for(let i=0;i<axes;i++){
+      let a=-Math.PI/2+i*Math.PI*2/axes;
+      x.beginPath();x.moveTo(cx,cy);x.lineTo(cx+R*Math.cos(a),cy+R*Math.sin(a));
+      x.strokeStyle='rgba(0,240,255,.07)';x.lineWidth=.5;x.stroke();
+      let lx=cx+(R+14)*Math.cos(a),ly=cy+(R+14)*Math.sin(a);
+      x.fillStyle='#4a5a7a';x.font='9px Rajdhani';x.textAlign='center';x.fillText(labels[i],lx,ly+3);
+    }
+    // data
+    x.beginPath();
+    vals.forEach((v,i)=>{
+      let a=-Math.PI/2+i*Math.PI*2/axes,r=v/100*R,px=cx+r*Math.cos(a),py=cy+r*Math.sin(a);
+      i===0?x.moveTo(px,py):x.lineTo(px,py);
+    });
+    x.closePath();
+    x.fillStyle='rgba(0,240,255,.08)';x.fill();
+    x.strokeStyle='rgba(0,240,255,.7)';x.lineWidth=2;
+    x.save();x.shadowColor='rgba(0,240,255,.6)';x.shadowBlur=14;x.stroke();x.restore();
+    // dots
+    vals.forEach((v,i)=>{
+      let a=-Math.PI/2+i*Math.PI*2/axes,r=v/100*R;
+      x.beginPath();x.arc(cx+r*Math.cos(a),cy+r*Math.sin(a),3.5,0,Math.PI*2);
+      x.fillStyle='var(--cyan)';x.fill();x.strokeStyle='#fff';x.lineWidth=1;x.stroke();
+    });
+  }
+
+  setInterval(()=>{vals=vals.map(v=>Math.max(30,Math.min(98,v+(Math.random()-.5)*8)));dr();},1800);
+  dr();
+  window.addEventListener('resize',()=>{let u=G('ch-radar');Object.assign({x,w,h},{x:u.x,w:u.w,h:u.h});dr();});
+})();
+
+// ═══════════════════════════════════════════════
+// CHART 3: Donut
+// ═══════════════════════════════════════════════
+(function(){
+  let {x,w,h}=G('ch-donut');
+  const cx=w/2,cy=h/2,oR=Math.min(w,h)/2-16,iR=oR*.55;
+  const segs=[
+    {l:'NVMe',v:42,c:'#00f0ff'},{l:'SSD',v:28,c:'#ff00e5'},
+    {l:'HDD',v:18,c:'#ffb800'},{l:'内存',v:12,c:'#00ff88'}
+  ];let tot=segs.reduce((s,x)=>s+x.v,0);
+  function dr(rot){
+    x.clearRect(0,0,w,h);
+    let a=-Math.PI/2+(rot||0);
+    segs.forEach(s=>{
+      let sl=s.v/tot*Math.PI*2;
+      x.beginPath();x.arc(cx,cy,oR,a,a+sl);x.arc(cx,cy,iR,a+sl,a,true);x.closePath();
+      let g=x.createRadialGradient(cx,cy,iR,cx,cy,oR);g.addColorStop(0,s.c+'44');g.addColorStop(1,s.c+'bb');x.fillStyle=g;x.fill();
+      x.strokeStyle='rgba(8,12,30,.55)';x.lineWidth=1.5;x.stroke();a+=sl;
+    });
+    let gg=x.createRadialGradient(cx,cy,iR*.3,cx,cy,iR);gg.addColorStop(0,'rgba(0,240,255,.12)');gg.addColorStop(1,'rgba(0,240,255,0)');
+    x.fillStyle=gg;x.beginPath();x.arc(cx,cy,iR,0,Math.PI*2);x.fill();
+    x.fillStyle='#dce4ff';x.font='bold 20px Orbitron';x.textAlign='center';x.fillText(tot,cx,cy-3);
+    x.font='8px Rajdhani';x.fillStyle='#5a6a8a';x.fillText('总 I/O 通道',cx,cy+13);
+    segs.forEach((s,i)=>{let ly=16+i*18;x.fillStyle=s.c;x.fillRect(12,ly-2,7,7);x.fillStyle='#aab8d0';x.font='10px Rajdhani';x.textAlign='left';x.fillText(s.l+' '+s.v,24,ly+5);});
+  }
+  let rot=0;(function an(){rot+=.003;dr(rot);requestAnimationFrame(an);})();
+  window.addEventListener('resize',()=>{let u=G('ch-donut');Object.assign({x,w,h},{x:u.x,w:u.w,h:u.h});});
+})();
+
+// ═══════════════════════════════════════════════
+// CHART 4: Bar
+// ═══════════════════════════════════════════════
+(function(){
+  let {x,w,h}=G('ch-bar');
+  const p={t:12,r:14,b:28,l:34},pw=w-p.l-p.r,ph=h-p.t-p.b;
+  const bars=[
+    {l:'BERT',v:12,c:'#00f0ff'},{l:'GPT',v:34,c:'#ff00e5'},{l:'T5',v:8,c:'#ffb800'},
+    {l:'LLaMA',v:27,c:'#00ff88'},{l:'Claude',v:19,c:'#a855f7'}
+  ];let f=0;const bw=Math.min(38,pw/bars.length*.5),gap=pw/bars.length;
+  function dr(){
+    x.clearRect(0,0,w,h);grid(x,w,h,50,30);
+    bars.forEach((b,i)=>{
+      let bx=p.l+i*gap+(gap-bw)/2,th=b.v/40*ph*.9,ah=th*Math.min(1,f/35+i*.1);
+      let by=p.t+ph-ah,grad=x.createLinearGradient(bx,by,bx,p.t+ph);
+      grad.addColorStop(0,b.c);grad.addColorStop(.6,b.c+'44');grad.addColorStop(1,b.c+'06');x.fillStyle=grad;
+      let r=Math.min(bw/2,5);
+      x.beginPath();x.moveTo(bx,p.t+ph);x.lineTo(bx,by+r);x.quadraticCurveTo(bx,by,bx+r,by);x.lineTo(bx+bw-r,by);x.quadraticCurveTo(bx+bw,by,bx+bw,by+r);x.lineTo(bx+bw,p.t+ph);x.closePath();x.fill();
+      x.save();x.shadowColor=b.c;x.shadowBlur=8;x.strokeStyle=b.c;x.lineWidth=1.2;x.beginPath();x.moveTo(bx+r,by);x.lineTo(bx+bw-r,by);x.stroke();x.restore();
+      x.fillStyle='#5a6a8a';x.font='9px Rajdhani';x.textAlign='center';x.fillText(b.l,bx+bw/2,p.t+ph+14);
+      x.fillStyle=b.c;x.font='bold 10px Orbitron';x.fillText(b.v+'ms',bx+bw/2,by-6);
+    });
+  }
+  (function an(){if(f<45)f++;dr();requestAnimationFrame(an);})();
+  window.addEventListener('resize',()=>{let u=G('ch-bar');Object.assign({x,w,h},{x:u.x,w:u.w,h:u.h});dr();});
+})();
+
+// ═══════════════════════════════════════════════
+// CHART 5: Area (Token Trend)
+// ═══════════════════════════════════════════════
+(function(){
+  let {x,w,h}=G('ch-area');
+  const p={t:10,r:14,b:22,l:40},pw=w-p.l-p.r,ph=h-p.t-p.b,pts=40;
+  let data=Array.from({length:pts},(_,i)=>8+Math.sin(i*.3)*3+Math.random()*2+(i/pts)*12);
+  function dr(){
+    x.clearRect(0,0,w,h);grid(x,w,h,50,30);
+    x.fillStyle='#4a5a7a';x.font='8px Rajdhani';x.textAlign='right';
+    for(let i=0;i<=3;i++){let y=p.t+ph/3*i,v=(30-i*10).toFixed(1);x.fillText(v+'B',p.l-6,y+3);}
+    let xs=pw/(pts-1);
+    // gradient fill
+    let gf=x.createLinearGradient(0,p.t,0,p.t+ph);gf.addColorStop(0,'rgba(168,85,247,.3)');gf.addColorStop(1,'rgba(168,85,247,0)');
+    x.beginPath();
+    data.forEach((v,i)=>{let px=p.l+i*xs,py=p.t+ph-v/30*ph;i===0?x.moveTo(px,py):x.lineTo(px,py);});
+    x.lineTo(p.l+(pts-1)*xs,p.t+ph);x.lineTo(p.l,p.t+ph);x.closePath();x.fillStyle=gf;x.fill();
+    // line
+    x.beginPath();
+    data.forEach((v,i)=>{let px=p.l+i*xs,py=p.t+ph-v/30*ph;i===0?x.moveTo(px,py):x.lineTo(px,py);});
+    x.save();x.shadowColor='rgba(168,85,247,.7)';x.shadowBlur=10;x.strokeStyle='rgba(168,85,247,.9)';x.lineWidth=2;x.stroke();x.restore();
+  }
+  function tk(){data.shift();data.push(Math.max(2,Math.min(28,data[data.length-1]+(Math.random()-.42)*3)));dr();setTimeout(()=>requestAnimationFrame(tk),400);}
+  dr();tk();
+  window.addEventListener('resize',()=>{let u=G('ch-area');Object.assign({x,w,h},{x:u.x,w:u.w,h:u.h});dr();});
+})();
+
+// ═══════════════════════════════════════════════
+// CHART 6: Heatmap
+// ═══════════════════════════════════════════════
+(function(){
+  let {x,w,h}=G('ch-heat');
+  const cols=14,rows=6,p={t:6,r:8,b:20,l:8},cw=(w-p.l-p.r)/cols,rh=(h-p.t-p.b)/rows,regs=['US-E','US-W','EU-C','EU-N','AS-E','AS-W'];
+  function dr(){
+    x.clearRect(0,0,w,h);
+    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+      let bx=p.l+c*cw,by=p.t+r*rh,intensity=Math.random()*.5+.08;
+      let hue=225-intensity*190,sat=55+intensity*45,light=28+intensity*48;
+      x.fillStyle=`hsla(${hue},${sat}%,${light}%,.82)`;x.fillRect(bx+1,by+1,cw-2,rh-2);
+      x.strokeStyle='rgba(0,0,0,.2)';x.lineWidth=.4;x.strokeRect(bx+1,by+1,cw-2,rh-2);
+    }
+    x.fillStyle='#5a6a8a';x.font='8px Rajdhani';x.textAlign='left';
+    regs.forEach((n,i)=>{x.fillText(n,p.l-32,p.t+i*rh+rh/2+3);});
+    x.textAlign='center';for(let c=0;c<cols;c+=2)x.fillText(`${c*5}m`,p.l+c*cw+cw/2,h-4);
+  }
+  dr();setInterval(dr,2000);
+  window.addEventListener('resize',()=>{let u=G('ch-heat');Object.assign({x,w,h},{x:u.x,w:u.w,h:u.h});dr();});
+})();
+
+// ═══════════════════════════════════════════════
+// CHART 7: QPS Spark
+// ═══════════════════════════════════════════════
+(function(){
+  let {x,w,h}=G('ch-qps');
+  const p={t:10,r:10,b:20,l:36},pw=w-p.l-p.r,ph=h-p.t-p.b,pts=50;
+  let data=Array.from({length:pts},()=>Math.random()*600+400);
+  function dr(){
+    x.clearRect(0,0,w,h);grid(x,w,h,50,30);
+    x.fillStyle='#4a5a7a';x.font='8px Rajdhani';x.textAlign='right';
+    for(let i=0;i<=3;i++){let y=p.t+ph/3*i;x.fillText(Math.round(1000-i*250),p.l-6,y+3);}
+    let xs=pw/(pts-1);
+    x.beginPath();data.forEach((v,i)=>{let px=p.l+i*xs,py=p.t+ph-v/1000*ph;i===0?x.moveTo(px,py):x.lineTo(px,py);});
+    x.save();x.shadowColor='rgba(0,240,255,.6)';x.shadowBlur=8;x.strokeStyle='rgba(0,240,255,.85)';x.lineWidth=1.6;x.stroke();x.restore();
+    // fill
+    x.lineTo(p.l+(pts-1)*xs,p.t+ph);x.lineTo(p.l,p.t+ph);x.closePath();x.fillStyle='rgba(0,240,255,.08)';x.fill();
+  }
+  function tk(){data.shift();data.push(Math.max(100,Math.min(980,data[data.length-1]+(Math.random()-.48)*120)));dr();setTimeout(()=>requestAnimationFrame(tk),300);}
+  dr();tk();
+  window.addEventListener('resize',()=>{let u=G('ch-qps');Object.assign({x,w,h},{x:u.x,w:u.w,h:u.h});dr();});
+})();
+
+// ═══════════════════════════════════════════════
+// CHART 8: Cache Hit Rate Gauge-style
+// ═══════════════════════════════════════════════
+(function(){
+  let {x,w,h}=G('ch-cache');
+  const cx=w/2,cy=h/2+10,R=Math.min(w,h)/2-20;
+  let rate=94.2;
+  function dr(){
+    x.clearRect(0,0,w,h);
+    // bg arc
+    x.beginPath();x.arc(cx,cy,R,Math.PI*.75,Math.PI*2.25);
+    x.strokeStyle='rgba(0,240,255,.08)';x.lineWidth=10;x.stroke();
+    // value arc
+    let end=Math.PI*.75+(rate/100)*(Math.PI*1.5);
+    x.beginPath();x.arc(cx,cy,R,Math.PI*.75,end);
+    let grd=x.createLinearGradient(cx-R,cy-R,cx+R,cy+R);grd.addColorStop(0,'#00f0ff');grd.addColorStop(1,'#00ff88');
+    x.strokeStyle=grd;x.lineWidth=10;x.lineCap='round';
+    x.save();x.shadowColor='rgba(0,240,255,.5)';x.shadowBlur=16;x.stroke();x.restore();
+    // center
+    x.fillStyle='#dce4ff';x.font='bold 26px Orbitron';x.textAlign='center';x.fillText(rate.toFixed(1)+'%',cx,cy-2);
+    x.font='9px Rajdhani';x.fillStyle='#5a6a8a';x.fillText('L1+L2 命中',cx,cy+18);
+  }
+  setInterval(()=>{rate=Math.max(90,Math.min(99,rate+(Math.random()-.48)*.8));dr();},1500);
+  dr();
+  window.addEventListener('resize',()=>{let u=G('ch-cache');Object.assign({x,w,h},{x:u.x,w:u.w,h:u.h});dr();});
+})();
+
+// ═══════════════════════════════════════════════
+// DATA TABLE
+// ═══════════════════════════════════════════════
+(function(){
+  const streams=[
+    {id:'STR-α1',src:'US-E-07',tps:128400,lat:0.34,load:62,st:'● 正常'},
+    {id:'STR-β3',src:'EU-C-02',tps:98200,lat:0.41,load:48,st:'● 正常'},
+    {id:'STR-γ7',src:'AS-E-11',tps:156700,lat:0.52,load:78,st:'● 正常'},
+    {id:'STR-δ2',src:'US-W-04',tps:87300,lat:0.29,load:41,st:'● 正常'},
+    {id:'STR-ε5',src:'EU-N-09',tps:113500,lat:0.38,load:55,st:'● 正常'},
+    {id:'STR-ζ8',src:'AS-SE-03',tps:141200,lat:0.61,load:71,st:'● 正常'},
+    {id:'STR-η1',src:'US-E-12',tps:76500,lat:0.33,load:39,st:'● 正常'},
+    {id:'STR-θ4',src:'EU-C-15',tps:104900,lat:0.44,load:52,st:'● 正常'},
+    {id:'STR-ι9',src:'AS-E-06',tps:132800,lat:0.57,load:68,st:'● 正常'},
+    {id:'STR-κ6',src:'US-W-08',tps:91800,lat:0.36,load:45,st:'● 正常'},
+    {id:'STR-λ0',src:'EU-N-13',tps:119400,lat:0.42,load:59,st:'● 正常'},
+    {id:'STR-μ3',src:'AS-SE-01',tps:148600,lat:0.49,load:74,st:'⚠ 高载'},
+  ];
+  function fmt(n){return n.toLocaleString('en-US');}
+  function render(){
+    const tbody=document.getElementById('dt-body');
+    tbody.innerHTML=streams.map(s=>`<tr>
+      <td style="color:var(--cyan);font-weight:600;">${s.id}</td>
+      <td>${s.src}</td>
+      <td>${fmt(s.tps)}</td>
+      <td>${s.lat.toFixed(2)}ms</td>
+      <td><div class="bar-cell">${s.load}%<div class="mini-bar" style="width:${s.load}%;background:${s.load>70?'#ff6600':'#00f0ff'};box-shadow:0 0 6px ${s.load>70?'rgba(255,102,0,.5)':'rgba(0,240,255,.5)'};"></div></div></td>
+      <td style="color:${s.st.includes('高')?'var(--gold)':'var(--green)'};">${s.st}</td>
+    </tr>`).join('');
+  }
+  render();
+  setInterval(()=>{
+    streams.forEach(s=>{s.tps=Math.max(50000,s.tps+Math.floor((Math.random()-.48)*8000));s.lat=Math.max(.1,s.lat+(Math.random()-.5)*.06);s.load=Math.max(20,Math.min(95,s.load+Math.floor((Math.random()-.5)*6)));s.st=s.load>70?'⚠ 高载':'● 正常';});
+    render();
+  },1800);
+})();
+
+// ═══════════════════════════════════════════════
+// LIVE KPI + TOKEN + HEARTBEAT
+// ═══════════════════════════════════════════════
+(function(){
+  const fmt=n=>n.toLocaleString('en-US');
+  let tps=847291,nd=1024,ing=4.72,anom=.023,gpu=87.3,tok=14.7,hb=4294967296;
+  setInterval(()=>{
+    tps+=Math.floor((Math.random()-.4)*2000);document.getElementById('k0').textContent=fmt(Math.max(800000,tps));
+    nd+=Math.random()>.85?(Math.random()>.5?1:-1):0;document.getElementById('k1').textContent=fmt(Math.max(1000,nd));
+    ing=Math.max(4,ing+(Math.random()-.48)*.18);document.getElementById('k2').innerHTML=ing.toFixed(2)+'<span style="font-size:.8rem;"> TB/s</span>';
+    anom=(Math.random()*.06);document.getElementById('k3').textContent=anom.toFixed(3);
+    gpu=Math.max(70,Math.min(96,gpu+(Math.random()-.48)*2));document.getElementById('k4').innerHTML=gpu.toFixed(1)+'<span style="font-size:.8rem;">%</span>';
+    tok=Math.max(0,tok+(Math.random()-.35)*.08);document.getElementById('k5').innerHTML=tok.toFixed(1)+'<span style="font-size:.8rem;"> B</span>';
+    document.getElementById('tok-used').textContent=tok.toFixed(1)+'B';
+    document.getElementById('tok-bar').style.width=Math.min(100,tok/15*100)+'%';
+    document.getElementById('tok-month').textContent=(tok*21.2).toFixed(1)+'B';
+    document.getElementById('tok-bar-m').style.width=Math.min(100,(tok*21.2)/450*100)+'%';
+    hb+=Math.floor(Math.random()*9000+1000);document.getElementById('hb').textContent=fmt(hb);
+    document.getElementById('k4').innerHTML=gpu.toFixed(1)+'<span style="font-size:.8rem;">%</span>';
+  },1100);
+})();
+
+// ═══════════════════════════════════════════════
+// EVENT FEED
+// ═══════════════════════════════════════════════
+(function(){
+  const ctr=document.getElementById('feed-ctr');
+  const msgs=[
+    '分片负载均衡完成 · 节点 142→89','量子密钥轮换 · Epoch #4721','数据校验通过 · 校验和 0xF7A3...',
+    'AI 预测模型更新 · 精度 +2.1%','跨区域同步完成 · EU-C ⇄ AS-E','存储压缩完成 · 节省 317 TB',
+    '新协议路由激活 · Route-Φ','节点自愈完成 · 集群 B-12 恢复','维度归约完毕 · 主成分 128→32',
+    '拓扑优化 · 跳数减少 14%','Token 配额阈值预警解除','GPU 热迁移完成 · Node-87',
+    '向量索引重建完成 · 4.2B 向量','推理缓存预热完成 · 命中率 +7%','日志归档完成 · 压缩比 18:1',
+  ];let idx=0;
+  setInterval(()=>{
+    let e=Math.floor(Date.now()/1000%3600),m=Math.floor(e/60).toString().padStart(2,'0'),s=(e%60).toString().padStart(2,'0');
+    let d=document.createElement('div');d.className='feed';
+    d.innerHTML=`<span class="ts">T+${m}:${s}</span> ${msgs[idx%msgs.length]}`;
+    ctr.insertBefore(d,ctr.firstChild);idx++;if(ctr.children.length>10)ctr.lastChild.remove();
+  },3500);
+})();
+</script>
+
+</body>
+</html>
